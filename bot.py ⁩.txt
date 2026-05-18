@@ -1,0 +1,89 @@
+import asyncio
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+from deep_translator import GoogleTranslator
+import os
+
+user_histories = {}
+
+def is_persian(text: str) -> bool:
+    persian_specific = set('پچژگ\u06A9\u06CC')
+    return any(char in text for char in persian_specific)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🤖 *مرحباً! أنا بوت الترجمة بين الفارسية والعربية.*\n"
+        "📝 أرسل أي نص وسأقوم بترجمته.\n"
+        "📜 اكتب */list* لعرض السجل.\n"
+        "🗑️ اكتب */clear* للمسح.",
+        parse_mode='Markdown'
+    )
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    if not text:
+        return
+
+    if text.lower() in ['أرسل القائمة', 'ارسل القائمة', '/list']:
+        await send_list(update, context)
+        return
+
+    user_id = update.message.from_user.id
+    if user_id not in user_histories:
+        user_histories[user_id] = []
+
+    source_lang = 'fa' if is_persian(text) else 'ar'
+    target_lang = 'ar' if source_lang == 'fa' else 'fa'
+    lang_name = "العربية" if target_lang == 'ar' else "الفارسية"
+
+    try:
+        translator = GoogleTranslator(source=source_lang, target=target_lang)
+        translated = translator.translate(text)
+        response = f"✅ الترجمة إلى {lang_name}:\n{translated}"
+    except Exception as e:
+        translated = text
+        response = "⚠️ حدث خطأ أثناء الترجمة."
+        print(f"Error: {e}")
+
+    user_histories[user_id].append((text, translated))
+    await update.message.reply_text(response)
+
+async def send_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    history = user_histories.get(user_id, [])
+
+    if not history:
+        await update.message.reply_text("📭 *القائمة فارغة.*", parse_mode='Markdown')
+        return
+
+    msg = "📜 *سجل الترجمات:*\n\n"
+    for i, (orig, trans) in enumerate(history, 1):
+        msg += f"{i}. 📝 `{orig}`\n   🔤 `{trans}`\n\n"
+
+    if len(msg) > 4000:
+        chunks = [msg[i:i+4000] for i in range(0, len(msg), 4000)]
+        for chunk in chunks:
+            await update.message.reply_text(chunk, parse_mode='Markdown')
+    else:
+        await update.message.reply_text(msg, parse_mode='Markdown')
+
+async def clear_history(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    user_histories[user_id] = []
+    await update.message.reply_text("✅ *تم المسح.*", parse_mode='Markdown')
+
+def main():
+    TOKEN = os.environ.get('8910874510:AAFyi9oJLfKveilpJgr29ceT0vAit4w8iaE')
+    
+    app = Application.builder().token(TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("list", send_list))
+    app.add_handler(CommandHandler("clear", clear_history))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+    print("🤖 Bot is running...")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == "__main__":
+    main()
